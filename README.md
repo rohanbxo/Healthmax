@@ -1,12 +1,26 @@
 # Beta
 
-A reminder-first habit tracker. Most trackers wait to be opened; Beta tells you
-when a habit is due, from a plan it keeps up to date on the server, and delivers
-it as a Web Push notification whether or not the app is running.
+**A habit tracker that reminds you, instead of waiting to be opened.** Beta works
+out on the server when each habit is due and sends a push notification, whether
+or not the app is open. It installs on a phone or desktop as a web app.
 
-TypeScript end to end: React 18 + Vite PWA, Express 5 + Prisma + Postgres,
-Redis and BullMQ for caching and jobs, and a pure domain core shared by both
-sides so a streak means the same thing in the browser and on the server.
+This repository is called Healthmax. The app inside it is called Beta.
+
+![Three phone screens of Beta: today's habits with one overdue, a month calendar, and streaks and completion rates for each habit](docs/images/app.png)
+
+_The app running locally with demo data._
+
+- **Today:** what is due next, what is late, and one tap to complete, snooze or skip.
+- **Flexible schedules:** every day, chosen weekdays, or a number of times a week.
+- **History:** day, month and year calendars, streaks, and completion rates over 7, 30 or 90 days.
+- **Your data:** export and import everything, or delete the account.
+
+It is TypeScript throughout: a React 18 and Vite web app, an Express 5 API with
+Prisma and Postgres, and Redis and BullMQ for caching and jobs. The browser and
+the server share the same date and streak logic. There are
+563 automated tests, and the API tests use a real Postgres and Redis.
+
+To try it, [run it locally](#run-it-locally) with Docker.
 
 ---
 
@@ -71,9 +85,10 @@ from the same zod schemas that validate requests. Route-by-route notes live in
 
 ## Run it locally
 
-Docker Desktop and Node 22 are the only prerequisites. From a clean checkout:
+You need Docker Desktop and Node 22. From a clean checkout:
 
 ```bash
+corepack enable          # once, to get pnpm
 cp .env.example .env     # 1. fill in JWT_SECRET; VAPID keys if you want push
 pnpm install             # 2.
 pnpm dev                 # 3. builds the images, migrates, starts everything
@@ -110,116 +125,20 @@ docker compose build && pnpm dev
 
 Push notifications need VAPID keys (`npx web-push generate-vapid-keys`); without
 them the app runs and push reports itself as off. Password-reset email and cloud
-export work out of the box under Compose, against Floci (below).
+export work out of the box under Compose, against Floci
+([below](#local-aws-with-floci)).
 
 ---
 
 ## Local AWS with Floci
 
 Password-reset email goes through the Amazon SES API and cloud export through
-the S3 API, and both are developed and tested against those APIs emulated
-locally by [Floci](https://floci.io) on one endpoint, `http://localhost:4566`.
-The code uses the official AWS SDK v3 clients; it is free, works offline and
-needs no AWS account. **Beta is not deployed on AWS and there is no AWS
-account.** Targeting real AWS is a documented plan
-([below](#moving-to-real-aws-the-plan)): the same code with different
-environment variables — no branch says "if local".
+the S3 API. Both run against [Floci](https://floci.io), a local AWS emulator
+that `pnpm dev` starts, so they are free, work offline and need no AWS account.
+**Beta is not deployed on AWS.**
 
-Compose wires it up: `floci` is the emulator, `aws-init` is a one-shot AWS CLI
-container that runs `scripts/floci-init.sh` (idempotent) to create the
-`beta-exports` bucket, block public access, expire `exports/` after a day and
-verify the `EMAIL_FROM` sender in SES, and `api`/`worker` wait for it to finish.
-Floci relays every email SES sends to `mailpit` over SMTP, so a reset email
-lands in a real inbox UI. Floci's state is disposable: restarting it starts
-from empty, and `aws-init` recreates the bucket.
-
-| Variable                                      | Default                             | Purpose                                                                                    |
-| --------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------ |
-| `EMAIL_PROVIDER`                              | `none` (`ses` under Compose)        | `resend` \| `ses` \| `none`. Unset with `RESEND_API_KEY` set means `resend`, as before.    |
-| `EMAIL_FROM`                                  | unset (`Beta <no-reply@beta.test>`) | Sender; required by `resend` and `ses`, and startup fails with a clear message without it. |
-| `AWS_REGION`                                  | `us-east-1`                         |                                                                                            |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | unset (`test`/`test` locally)       | Unset would mean the SDK's default credential chain (an IAM role). Never logged.           |
-| `AWS_ENDPOINT_URL`                            | unset (`http://floci:4566`)         | Where the API and worker reach AWS. Unset would mean real AWS.                             |
-| `AWS_PUBLIC_ENDPOINT_URL`                     | unset (`http://localhost:4566`)     | Only for signing URLs the browser opens — the browser cannot resolve `floci`.              |
-| `S3_EXPORT_BUCKET`                            | unset (`beta-exports`)              | Unset turns cloud export off; `POST /api/export/cloud` then answers 404.                   |
-| `EXPORT_URL_TTL_SECONDS`                      | `900`                               | Lifetime of the presigned download URL.                                                    |
-
-Values in parentheses are what Compose sets. If you used Resend through `.env`
-before, add `EMAIL_PROVIDER=resend` there: Compose now defaults to `ses`.
-
-**Why two endpoints.** The API container reaches Floci as `http://floci:4566`;
-the browser can only reach `http://localhost:4566`. A SigV4 presigned URL signs
-the host, so rewriting `floci` to `localhost` afterwards would break the
-signature. `S3ObjectStore` uploads with one client and presigns with a second
-one configured with `AWS_PUBLIC_ENDPOINT_URL`. Presigning is local crypto, not a
-network call. On real AWS both would be unset and both clients would use the
-regional endpoint.
-
-### Demo
-
-After `pnpm dev`, give it something to show: request a reset on the "Forgot
-password" screen, then sign in and press **Save export to cloud** in Settings →
-Data. Then, from a host shell (the host has no AWS profile, so export Floci's
-dummy credentials first):
-
-```bash
-export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
-
-aws --endpoint-url http://localhost:4566 s3 ls s3://beta-exports --recursive   # the uploaded export
-aws --endpoint-url http://localhost:4566 ses list-identities                   # the verified sender
-curl -s http://localhost:4566/_aws/ses | jq                                     # every email SES sent
-open http://localhost:8025                                                      # Mailpit inbox
-```
-
-`open` is macOS; use `start` on Windows and `xdg-open` on Linux.
-`curl -X DELETE http://localhost:4566/_aws/ses` clears the captured emails.
-
-The same emulator runs in CI: `test/floci.integration.test.ts` uploads through
-`S3ObjectStore`, fetches the presigned URL and checks the JSON round-trips, and
-sends through `SesMailer` and finds the message at `/_aws/ses`. It only runs
-with `FLOCI_TESTS=1`; locally, `FLOCI_TESTS=1 pnpm --filter @beta/api test`
-with `pnpm dev` up.
-
-### Moving to real AWS: the plan
-
-Not done — Beta runs only against Floci. This is what would change, with no
-code changes, if it moved to an AWS account:
-
-| Variable                                      | Local (Compose)             | Real AWS                                                   |
-| --------------------------------------------- | --------------------------- | ---------------------------------------------------------- |
-| `AWS_ENDPOINT_URL`                            | `http://floci:4566`         | unset                                                      |
-| `AWS_PUBLIC_ENDPOINT_URL`                     | `http://localhost:4566`     | unset                                                      |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | `test` / `test`             | unset — the default credential chain picks up the IAM role |
-| `AWS_REGION`                                  | `us-east-1`                 | your region                                                |
-| `S3_EXPORT_BUCKET`                            | `beta-exports`              | your bucket                                                |
-| `EMAIL_PROVIDER`                              | `ses`                       | `ses`                                                      |
-| `EMAIL_FROM`                                  | `Beta <no-reply@beta.test>` | an identity verified in SES                                |
-
-The IAM role would need no more than this:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["s3:PutObject", "s3:GetObject"],
-      "Resource": "arn:aws:s3:::<bucket>/exports/*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": "ses:SendEmail",
-      "Resource": "*"
-    }
-  ]
-}
-```
-
-`s3:GetObject` is there because a presigned URL carries the signer's
-permissions. Two things the init script does locally would be a one-off job for
-IaC or the console in a real account: the bucket's public access block and its
-one-day lifecycle rule on `exports/`. And real SES starts in sandbox mode, where
-it only delivers to verified recipients until production access is granted.
+[`docs/local-aws.md`](docs/local-aws.md) has the settings, a short demo and the
+plan for moving to a real AWS account.
 
 ---
 
@@ -311,25 +230,27 @@ leaves the process.
   Home/End) works; the reading order is a known compromise of the layout.
 - **Single region, single instance.** No read replicas, no horizontal scaling
   story beyond "the claim query is safe if you run more than one worker".
+- **Schedule changes rewrite history.** Stats apply a habit's current schedule
+  to all of its past days.
 - **No offline writes.** The service worker handles push only. Without a
   network the app shows cached data and mutations fail.
 
 ---
 
-## Skills map
+## Where to find things
 
-| Job requirement                                              | Where it's demonstrated                                                                              |
+| Topic                                                        | Where it's demonstrated                                                                              |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | Full-stack features, React 18 + Node/TypeScript Express      | `apps/web`, `apps/api`, shared `packages/core`                                                       |
 | RESTful API design, consumed with React Query                | Routes in `apps/api/src/modules`, OpenAPI at `/api/docs`, optimistic mutations in `apps/web/src/api` |
 | Postgres + Prisma, efficient queries and data models         | `apps/api/prisma/schema.prisma`: composite keys, indexes, range queries, `SKIP LOCKED` claim         |
 | Redis caching                                                | `apps/api/src/modules/stats/cache.ts` — generation-tagged invalidation, `X-Cache` header             |
 | Mocha/ts-mocha API tests, Vitest + Testing Library web tests | `apps/api/test`, `apps/web/src/**/*.test.tsx`, `packages/core/test`                                  |
-| Code reviews, agile workflow                                 | Milestone branches, Conventional Commits, PR records in [`docs/milestones`](docs/milestones)         |
+| Milestone records                                            | What each one shipped and how it was tested, in [`docs/milestones`](docs/milestones)                 |
 | Dependency injection                                         | `createApp(deps)` in `apps/api/src/app.ts`, with swappable fakes                                     |
 | Event-driven patterns, job queues                            | Domain events → BullMQ reschedule, dispatch and email workers (`apps/api/src/jobs`)                  |
 | Secure coding (validation, authN/authZ, OWASP)               | zod at every boundary, refresh-token reuse detection, IDOR tests, rate limits, log redaction         |
-| CI/CD, reading build reports                                 | `.github/workflows/ci.yml` — service containers, JUnit and coverage artifacts, image build           |
+| CI                                                           | `.github/workflows/ci.yml` — service containers, JUnit and coverage artifacts, image build           |
 | Docker and cloud service dependencies                        | `Dockerfile.dev` + Compose for development, multi-stage `Dockerfile` for production                  |
 | AWS APIs (S3, SES) and SMTP, emulated locally                | `S3ObjectStore` (presigned URLs), `SesMailer`, Floci + Mailpit in Compose, integration tests in CI   |
 
@@ -341,6 +262,7 @@ leaves the process.
 apps/api      Express 5, Prisma, BullMQ workers, ts-mocha tests
 apps/web      React 18 PWA, Vite, Tailwind v4, Radix, Vitest tests
 packages/core Pure domain: time, status, streaks, stats, reminder planning
+docs/local-aws.md  S3 and SES against a local emulator
 docs/milestones  What each milestone shipped, how it was broken on purpose, and what that found
 SPEC.md       The build specification this was written against
 ```

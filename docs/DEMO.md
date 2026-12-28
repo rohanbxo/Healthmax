@@ -4,7 +4,7 @@ A live walkthrough of Beta's cloud features (SES email and S3 cloud export),
 which are developed and tested against AWS APIs emulated locally by Floci.
 Beta is not deployed on AWS and there is no AWS account; moving to AWS is a
 documented plan. Target: **under 5 minutes**.
-The design is in [README "Local AWS with Floci"](../README.md#local-aws-with-floci)
+The design is in ["Local AWS with Floci"](local-aws.md)
 and the original spec in [`specs/floci.md`](specs/floci.md).
 
 All terminal commands are bash (Git Bash on Windows).
@@ -185,7 +185,7 @@ requests. It's limited to 5 per user per hour, and without a bucket it answers
 
 ### 7. The plan for real AWS (20 s)
 
-**Do:** show "Moving to real AWS: the plan" in the README (or the AWS block of
+**Do:** show "Moving to real AWS: the plan" in [`local-aws.md`](local-aws.md) (or the AWS block of
 `x-api-env` in `docker-compose.yml`).
 
 **They see:** the endpoint and key variables set for Floci, and the plan's
@@ -216,5 +216,5 @@ and an IAM role. I've written down the minimal policy that role would need:
 | Port already in use on `pnpm dev`                                                            | Something else holds 4566, 8025, 5173 or 4000: `docker ps` and stop it                                                                                                   |
 
 If the browser part fails outright, steps 2–5 also work from the terminal. The
-README demo block and the integration tests (`FLOCI_TESTS=1 pnpm --filter
+`local-aws.md` demo block and the integration tests (`FLOCI_TESTS=1 pnpm --filter
 @beta/api test`) show the same behaviour.
